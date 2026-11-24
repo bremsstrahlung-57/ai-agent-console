@@ -1,0 +1,30 @@
+# Arduino and PlatformIO build output
+.pio/
+build/
+*.elf
+*.hex
+*.map
+*.o
+*.a
+
+# Python local files
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+env/
+.pytest_cache/
+.mypy_cache/
+
+# Local report-generation work files
+.report_work/
+
+# Local environment settings and credentials
+.env
+.env.*
+!.env.example
+
+# Operating system and editor files
+.DS_Store
+Thumbs.db
+.idea/
