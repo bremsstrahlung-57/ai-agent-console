@@ -1,4 +1,4 @@
-This reflects the current build plan. The circuit drawing still shows the earlier amplifier and speaker setup; those parts are not being used.
+This reflects the latest wiring in [the current circuit drawing](../docs/images/agent-console-latest-updated.png). Older circuit drawings are archive references.
 
 | Component | Pin | ESP32-S3 connection |
 |---|---|---|
@@ -17,15 +17,9 @@ This reflects the current build plan. The circuit drawing still shows the earlie
 |  | SW | GPIO6 |
 |  | + (VCC) | 3V3 |
 |  | GND | GND |
-| Talk button | One side | GPIO7 |
+| Action button | One side | GPIO7 |
 |  | Opposite side | GND |
 | Back button | One side | GPIO15 |
 |  | Opposite side | GND |
 | Status LED | GPIO side | GPIO21 → 220 Ω resistor → LED anode (long leg) |
 |  | Cathode (short leg) | GND |
-| INMP441 microphone | VDD | 3V3 — do not connect to 5V |
-|  | GND | GND |
-|  | SCK | GPIO16 |
-|  | WS | GPIO17 |
-|  | SD | GPIO18 |
-|  | L/R | GND |
