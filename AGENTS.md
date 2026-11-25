@@ -16,9 +16,7 @@ Use direct, dense language. Avoid filler and praise. Do not claim unimplemented 
 - Action and back buttons
 - Status LED with 220-ohm resistor
 
-The prototype is USB-powered and wired on a breadboard with jumpers; no soldering or battery stack is planned. Alerts use the blinking LED. The current build has no microphone, amplifier, or speaker.
-
-The separate wired-audio experiment is a MAX98357A I2S amplifier, one 4–8 Ω speaker, and a second KY-040-style encoder for volume and play/pause. Proposed connections are documented separately in `hardware/speaker_pin_map.md`; `hardware/pin_map.md` remains the map for the current build and the first encoder remains assigned to navigation.
+The prototype is USB-powered and wired on a breadboard with jumpers; no soldering or battery stack is planned. Alerts use the blinking LED.
 
 ### Current circuit map
 
@@ -49,8 +47,7 @@ Earlier design for JSON messages over WebSocket (the existing demo uses USB seri
 - `firmware/hardware_check/` contains a separate sketch for checking the board peripherals. Physical controls and the LED still need verification.
 - `firmware/sketch_serial/` and `host/host_serial.py` implement a demonstration over USB with scripted tasks, status messages, and allow/deny buttons. Operation on the physical console is unverified.
 - The private web simulator and the older Wokwi prototype are earlier demonstrations. The Wokwi files are together in `firmware/wokwi/sketch/`. That sketch uses fake agents and retains the old talk overlay. Its diagram shows older wiring. Keep struct definitions before functions that use them to avoid Arduino auto-prototype errors.
-- Real agent integration is pending. Earlier notes propose an aiohttp host and Claude Code approval and status hooks. The proposed WebSocket host and fake-agent scripts are absent. The connection method for the minimum console is still open.
-- Speaker playback is a separate, unverified experiment using `firmware/speaker_test/`, `host/pc_mp3_player.py`, and `hardware/speaker_pin_map.md`. Audio and voice are outside the minimum console.
+- Real agent integration is pending. Earlier notes propose an aiohttp host and Claude Code approval and status hooks. The proposed WebSocket host and fake-agent scripts are absent. Use USB serial for the minimum console. After the display passes, verify the scripted approval demo on the board, then connect one real agent.
 
 ## Repository layout
 
