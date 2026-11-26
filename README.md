@@ -2,7 +2,7 @@
 
 An ESP32-S3 handheld for checking AI agent status and answering approval requests. The laptop runs the agents. The minimum console uses a screen, a rotary encoder, two buttons, and a status LED.
 
-**Current status:** The KMRTM28028-SPI display and KY-040 rotary encoder passed their on-board tests. The USB approval demo still needs a board test before connecting a real agent.
+**Current status:** Hardware assembly is complete. The display and rotary encoder passed their board tests. The status LED and push buttons have an [open wiring check](#open-wiring-check). Next, update the USB approval demo for the current wiring and test it on the board.
 
 ## Check the display
 
@@ -27,11 +27,22 @@ The color test compiled with Arduino ESP32 core 4.0.0 and TFT_eSPI 2.5.43 with t
 2. Open the [rotary encoder test](firmware/rotary_encoder_test/rotary_encoder_test.ino) in Arduino IDE. Use the same TFT_eSPI setup and board settings as the color test, then verify and upload.
 3. The TFT starts at zero. Turn the knob both ways and check that the count changes in opposite directions. Press and release the knob to check that **Switch** shows **Pressed** and then **Released**.
 
+## Check the whole console
+
+1. Connect the encoder, the Action button on GPIO16, the Back button on GPIO15, and the status LED on GPIO21 using the [console controls pin map](hardware/pin_map.md#console-controls).
+2. Verify and upload the [console test](firmware/console_test/console_test.ino) using the same TFT_eSPI setup and board settings as the color test.
+3. Check the red, green, blue, and white strips at the bottom of the TFT. Turn the encoder both ways and check that its count changes. Press and release the knob, Action, and Back one at a time and check that each matching row changes.
+4. Check that the physical LED turns on and off with the **Status LED** row every half second.
+
+### Open wiring check
+
+The TFT showed the commanded LED state changing on and off. The physical LED stayed dark during the GPIO21 blink test and when connected to 3V3 through the 220 Ω resistor. Both push buttons stopped responding when the LED jumper was disconnected. The cause is still unconfirmed. When testing resumes, check both buttons with the LED disconnected and a direct ESP32 ground connection for the buttons.
+
 ## Project files
 
 | Location | Contents |
 | --- | --- |
-| [Firmware](firmware/) | Display and rotary encoder tests, display animation, earlier hardware check, USB console demo, and older Wokwi simulation |
+| [Firmware](firmware/) | Display, rotary encoder, and whole-console tests, display animation, USB console demo, and older Wokwi simulation |
 | [Host scripts](host/) | Laptop side of the USB console demo |
 | [Hardware](hardware/) | Current pin map and archived circuit source |
 | [Images](docs/images/) | Earlier circuit drawings |
