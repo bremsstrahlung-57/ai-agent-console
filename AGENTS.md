@@ -2,7 +2,7 @@
 
 ## Project
 
-A college prototype of a handheld console for supervising AI agents. Sagar is a third-year B.Tech AI & DS student in Delhi. First confirm the physical display shows all four steady color bars. If it passes, continue with the original minimum console: show agent status, select an agent, approve or deny a request, and blink the LED when a decision is needed. Discuss the next implementation step after the display result.
+A college prototype of a handheld console for supervising AI agents. Sagar is a third-year B.Tech AI & DS student in Delhi. The display passed the color test. The minimum console should show agent status, allow agent selection and approval or denial, and blink the LED when a decision is needed.
 
 The ESP32-S3 is a thin client for the screen, encoder, buttons, and status light. A laptop host runs the agent connections. The device is meant to make agent status visible at a glance, allow physical navigation and approval, and alert when an agent needs a decision. It does not replace a phone or claim to have a self-contained AI model.
 
@@ -11,28 +11,22 @@ Use direct, dense language. Avoid filler and praise. Do not claim unimplemented 
 ## Hardware
 
 - ESP32-S3-DevKitC-1 N16R8
-- 2.8-inch ILI9341 SPI TFT; touch pins are unused
+- KMRTM28028-SPI, 2.8-inch 240×320 ILI9341 TFT (touch pins unused)
 - KY-040-style rotary encoder
 - Action and back buttons
 - Status LED with 220-ohm resistor
 
 The prototype is USB-powered and wired on a breadboard with jumpers; no soldering or battery stack is planned. Alerts use the blinking LED.
 
-### Current circuit map
+### Board setup
 
-`hardware/pin_map.md` documents the latest wiring shown in `docs/images/agent-console-latest-updated.png`. `hardware/archive/agent_ass.ckt` and the archive demo images are older circuit references.
+`hardware/pin_map.md` documents the verified display wiring and the earlier USB console wiring. The display uses CS 10, RESET 6, D/C 7, MOSI 11, SCK 12, and MISO 13. Connect display VCC to 5V, GND to GND, and LED to 3V3.
 
-| Part | ESP32-S3 connection |
-|---|---|
-| TFT | CS 10, DC 8, RESET 9, MOSI 11, SCK 12, MISO 13; backlight and VCC to 3V3 |
-| Encoder | CLK 4, DT 5, SW 6; VCC to 3V3 |
-| Action button | GPIO 7 to GND; `INPUT_PULLUP` |
-| Back button | GPIO 15 to GND; `INPUT_PULLUP` |
-| Status LED | GPIO 21 through 220 Ω to LED anode; cathode to GND |
+The rotary encoder uses CLK on GPIO4, DT on GPIO5, and SW on GPIO14. The action button uses GPIO16. Use opposite sides of a four-leg tactile switch.
 
-Use opposite sides of a four-leg tactile switch, not adjacent legs. Flash through the board's UART USB-C port. Arduino IDE settings: ESP32S3 Dev Module, OPI PSRAM, 16 MB flash. Display libraries: Adafruit GFX and Adafruit ILI9341.
+Flash through the board's UART USB-C port. In Arduino IDE select ESP32S3 Dev Module, OPI PSRAM, and 16 MB flash. The display test, animation, and rotary encoder test use TFT_eSPI with the project’s `User_Setup.h`. Follow the README setup after updates and check that the ESP32-S3 branch uses `SPI_PORT 2`. The USB console demo and Wokwi sketch still use Adafruit GFX and Adafruit ILI9341.
 
-Avoid GPIO 26–37, 0, 3, 45, 46, 19, and 20. The TFT touch pins are not connected. Check the circuit drawing and pin table before changing pin assignments.
+Avoid GPIO 26–37, 0, 3, 45, 46, 19, and 20. Check the pin map before changing pin assignments.
 
 ## Device-host protocol
 
@@ -43,11 +37,11 @@ Earlier design for JSON messages over WebSocket (the existing demo uses USB seri
 
 ## Status
 
-- The physical display result is unknown. Use `firmware/display_test/display_test.ino` and the wiring in `hardware/pin_map.md`. The pass condition is visible, steady red, green, blue, and white bars. Serial output alone only confirms that the sketch reached the print statement.
-- `firmware/hardware_check/` contains a separate sketch for checking the board peripherals. Physical controls and the LED still need verification.
+- The physical display cycled red, green, blue, then black with `ESP32-S3 TFT OK`, without rebooting. Repeat this check with `firmware/display_color_test/display_color_test.ino` and the display wiring in `hardware/pin_map.md`.
+- The rotary encoder passed the on-screen test in `firmware/rotary_encoder_test/rotary_encoder_test.ino`. The action button, back button, and status LED still need verification.
 - `firmware/sketch_serial/` and `host/host_serial.py` implement a demonstration over USB with scripted tasks, status messages, and allow/deny buttons. Operation on the physical console is unverified.
 - The private web simulator and the older Wokwi prototype are earlier demonstrations. The Wokwi files are together in `firmware/wokwi/sketch/`. That sketch uses fake agents and retains the old talk overlay. Its diagram shows older wiring. Keep struct definitions before functions that use them to avoid Arduino auto-prototype errors.
-- Real agent integration is pending. Earlier notes propose an aiohttp host and Claude Code approval and status hooks. The proposed WebSocket host and fake-agent scripts are absent. Use USB serial for the minimum console. After the display passes, verify the scripted approval demo on the board, then connect one real agent.
+- Real agent integration is pending. Earlier notes propose an aiohttp host and Claude Code approval and status hooks. The proposed WebSocket host and fake-agent scripts are absent. Use USB serial for the minimum console. Verify the scripted approval demo on the board, then connect one real agent.
 
 ## Repository layout
 
