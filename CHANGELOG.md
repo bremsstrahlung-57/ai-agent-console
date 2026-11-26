@@ -1,0 +1,17 @@
+# Handheld Agent Console Changelog
+
+## Unreleased
+
+### 2026-11-26
+
+- Switched the display sketches to TFT_eSPI. Recorded the working ESP32-S3 wiring, 10 MHz SPI setting, and library fix for the reboot loop.
+- Added a display color test, a display animation, and an on-screen rotary encoder test. The display color test and rotary encoder test passed on the board.
+- Moved the encoder switch to GPIO14 and the Action button to GPIO16 to free GPIO6 and GPIO7 for the display.
+- Replaced the earlier hardware check with a whole-console test for display colors, encoder turns, three button inputs, and the status LED.
+- Completed the breadboard assembly. The status LED stays dark, and both push buttons stopped responding when the LED jumper was removed. [Open wiring check](README.md#open-wiring-check)
+
+### 2026-11-25
+
+- Added the initial handheld console prototype with a Wokwi simulation, wiring notes, and circuit drawings.
+- Added a scripted USB approval demo with ESP32-S3 firmware and a Python host script for the laptop.
+- Tried and removed a speaker prototype. The status LED is the planned alert.

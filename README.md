@@ -47,4 +47,5 @@ The TFT showed the commanded LED state changing on and off. The physical LED sta
 | [Hardware](hardware/) | Current pin map and archived circuit source |
 | [Images](docs/images/) | Earlier circuit drawings |
 | [Project report](docs/report_file.docx) | College project report |
+| [Changelog](CHANGELOG.md) | Project changes by date |
 | [Project notes](AGENTS.md) | Build decisions, board settings, and verification status |
