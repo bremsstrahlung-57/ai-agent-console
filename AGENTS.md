@@ -4,7 +4,7 @@
 
 A college prototype of a handheld console for supervising AI agents. Sagar is a third-year B.Tech AI & DS student in Delhi. The console shows task status, takes approval decisions through physical controls, and drives an alert LED when a request is waiting.
 
-The ESP32-S3 handles the screen, encoder, buttons, and status light. The laptop host runs scripted demo requests. Real agent integration is pending.
+The ESP32-S3 handles the screen, encoder, buttons, and status light. The laptop host runs scripted demo requests or connects to a local OpenCode 2 server.
 
 Use direct, dense language. Avoid filler and praise. Do not claim unimplemented features work.
 
@@ -20,21 +20,24 @@ The prototype is USB-powered and wired on a breadboard with jumpers.
 
 ### Board setup
 
-Use the [pin map](hardware/pin_map.md) and the [Arduino setup](README.md#arduino-setup) for the physical board. The USB demo uses the native USB port with USB CDC enabled. The physical sketches use TFT_eSPI with the project's `User_Setup.h`.
+Use the [pin map](hardware/pin_map.md) and the [Arduino setup](README.md#arduino-setup) for the physical board. Both console modes use the native USB port with USB CDC enabled. The physical sketches use TFT_eSPI with the project's `User_Setup.h`.
 
 Avoid GPIO 26–37, 0, 3, 45, 46, 19, and 20. Check the pin map before changing pin assignments.
 
 ## Device-host protocol
 
-The demo sends one JSON object per line over USB serial at 115200 baud.
+The host sends one JSON object per line over USB serial at 115200 baud.
 
 - The device sends `hello` about once a second.
 - The host replies with a `demo` message carrying the session ID and one `task` message per task. It also sends updates when task states change.
 - The device sends `answer` with the session ID, task ID, and approval choice. The host accepts answers for waiting requests in the current session.
+- In OpenCode mode, `demo` also carries `mode: "opencode"` and the connection or review status. The host changes its USB session ID when it displays a new OpenCode request.
 
 ## Status
 
 - The [USB demo](README.md#run-the-usb-demo) works over COM9. The terminal-style firmware redraws the full 320×240 frame and fills the selected row from edge to edge. The host's Python dependencies are managed with uv under `host/`.
+- A live shell permission request worked on the handheld over COM9 with OpenCode 2.2.0. Both decisions passed in a separate laptop test with simulated button presses. [OpenCode setup and test](README.md#review-live-opencode-requests)
+- The console can answer one short shell request at a time. Use the OpenCode terminal for other requests. The physical LED and the push buttons with the LED jumper disconnected still need checking. [Open wiring check](README.md#open-wiring-check)
 - Use the [color test](README.md#check-the-display) to isolate display problems and the [console test](README.md#check-the-whole-console) to check the encoder, buttons, and LED together.
 - The Wokwi sketch under `firmware/wokwi/sketch/` uses Adafruit GFX, Adafruit ILI9341, and its original wiring. Keep struct definitions before functions that use them to avoid Arduino auto-prototype errors.
 

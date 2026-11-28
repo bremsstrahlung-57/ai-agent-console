@@ -31,6 +31,7 @@ constexpr uint16_t AMBER = 0xEDCD;
 
 enum TaskState : uint8_t { Running, Waiting, Approved, Denied };
 enum Choice : uint8_t { NoChoice, ChooseDeny, ChooseApprove };
+enum HostMode : uint8_t { Demo, OpenCodeReady, OpenCodeOffline, OpenCodeDesktop };
 
 struct Task {
   char id[16];
@@ -93,6 +94,7 @@ bool dirty = true;
 
 char session[17] = "";
 bool online = false;
+HostMode hostMode = Demo;
 uint32_t lastHelloAt = 0;
 uint32_t hostSeenAt = 0;
 char serialLine[256];
@@ -163,6 +165,19 @@ void handleLine(const char* line) {
   if (!strcmp(type, "demo")) {
     char incoming[sizeof session];
     if (!readField(line, "session", incoming, sizeof incoming) || !isIdentifier(incoming)) return;
+    HostMode mode = Demo;
+    char field[10];
+    if (readField(line, "mode", field, sizeof field) && !strcmp(field, "opencode")) {
+      mode = OpenCodeReady;
+      if (readField(line, "status", field, sizeof field)) {
+        if (!strcmp(field, "offline")) mode = OpenCodeOffline;
+        else if (!strcmp(field, "desktop")) mode = OpenCodeDesktop;
+      }
+    }
+    if (hostMode != mode) {
+      hostMode = mode;
+      dirty = true;
+    }
     if (strcmp(session, incoming)) {
       strcpy(session, incoming);
       taskCount = 0;
@@ -288,7 +303,7 @@ void wrappedLabel(const char* text, int y) {
 
 void header(const char* title) {
   label(title, LEFT, 14, ACCENT, TL_DATUM);
-  label("USB demo", RIGHT, 14, MUTED, TR_DATUM);
+  label(hostMode == Demo ? "USB demo" : "OpenCode", RIGHT, 14, MUTED, TR_DATUM);
   for (int x = LEFT; x < RIGHT; x += TEXT_CELL_WIDTH) {
     screen->fillRect(x, 39, TEXT_CELL_WIDTH / 2, 1, RULE);
   }
@@ -320,14 +335,20 @@ void drawOverview() {
     strcpy(summary, taskCount ? "Host offline" : "Waiting for host");
   } else if (count) {
     snprintf(summary, sizeof summary, "%d request%s waiting", count, count == 1 ? "" : "s");
+  } else if (hostMode == OpenCodeOffline) {
+    strcpy(summary, "OpenCode offline");
+  } else if (hostMode == OpenCodeDesktop) {
+    strcpy(summary, "Review on laptop");
   } else {
     strcpy(summary, demoComplete() ? "Demo complete" : "No requests waiting");
   }
 
-  label(summary, LEFT, 53, online && count ? AMBER : INK, TL_DATUM);
+  label(summary, LEFT, 53, online && (count || hostMode == OpenCodeDesktop) ? AMBER : INK, TL_DATUM);
   if (!taskCount) {
-    label("Connect USB and run", LEFT, 101, MUTED, TL_DATUM);
-    label("host_serial.py", LEFT, 121, MUTED, TL_DATUM);
+    if (!online || hostMode == Demo) {
+      label("Connect USB and run", LEFT, 101, MUTED, TL_DATUM);
+      label("host_serial.py", LEFT, 121, MUTED, TL_DATUM);
+    }
     return;
   }
 
@@ -361,7 +382,8 @@ void drawDetails() {
     return;
   } else if (review) {
     drawChoice("Deny", LEFT, choice == ChooseDeny);
-    drawChoice("Approve", LEFT + (CONTENT_WIDTH + 8) / 2, choice == ChooseApprove);
+    drawChoice(hostMode == Demo ? "Approve" : "Allow once", LEFT + (CONTENT_WIDTH + 8) / 2,
+               choice == ChooseApprove);
   } else {
     label(statusLabel(task.state), LEFT, 171, ACCENT, TL_DATUM);
   }
@@ -418,7 +440,7 @@ void updateControls(uint32_t now) {
 }
 
 void updateLed(uint32_t now) {
-  const bool blinking = online && waitingCount() > 0;
+  const bool blinking = online && (waitingCount() > 0 || hostMode == OpenCodeDesktop);
   if (blinking != ledBlinking || (blinking && now - ledChangedAt >= LED_TOGGLE_MS)) {
     ledOn = blinking && !ledOn;
     ledBlinking = blinking;

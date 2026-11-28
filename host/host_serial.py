@@ -1,12 +1,16 @@
-"""Run the scripted USB console demo. All task activity is simulated."""
+"""Run the scripted demo or relay live OpenCode permission requests over USB."""
 
+import argparse
 import json
+import os
 import queue
 import sys
 import threading
 import time
 from dataclasses import dataclass
 from uuid import uuid4
+
+from opencode_permissions import OpenCodeError, OpenCodePermissions, console_command
 
 BAUD_RATE = 115200
 SCRIPTS = (
@@ -99,8 +103,11 @@ def terminal_messages():
             yield None
 
 
-def send_snapshot(connection, session, tasks):
-    messages = [{"t": "demo", "session": session}, *(task.message() for task in tasks.values())]
+def send_snapshot(connection, session, tasks, *, opencode_status=None):
+    hello = {"t": "demo", "session": session}
+    if opencode_status is not None:
+        hello.update(mode="opencode", status=opencode_status)
+    messages = [hello, *tasks]
     packet = "".join(json.dumps(message, separators=(",", ":")) + "\n" for message in messages)
     connection.write(packet.encode("ascii"))
 
@@ -143,7 +150,7 @@ def run_demo(connection=None):
                     print(f"[{task_id}] No request waiting.", flush=True)
 
         if connection is not None and (hello or changed):
-            send_snapshot(connection, session, tasks)
+            send_snapshot(connection, session, (task.message() for task in tasks.values()))
 
         if not finished and all(task.state in ("approved", "denied") for task in tasks.values()):
             print("Demo complete.", flush=True)
@@ -153,8 +160,88 @@ def run_demo(connection=None):
             print("Press Ctrl+C to close the demo.", flush=True)
 
 
+def run_opencode(connection, opencode):
+    session = uuid4().hex[:16]
+    active = None
+    status = None
+    task = None
+    next_check = 0
+    connected = False
+    print("Waiting for the console to connect...", flush=True)
+
+    for event in serial_messages(connection):
+        hello = event is not None and event.get("t") == "hello"
+        if not connected:
+            if not hello:
+                continue
+            connected = True
+            print("Console connected.", flush=True)
+
+        previous = (session, status, task)
+        now = time.monotonic()
+        if now >= next_check:
+            try:
+                requests = opencode.pending()
+            except OpenCodeError as error:
+                if status != "offline":
+                    print(error, flush=True)
+                requests = []
+                current_status = "offline"
+            else:
+                current_status = "ready"
+                if status in (None, "offline"):
+                    print("OpenCode connected. Watching for permission requests.", flush=True)
+            command = console_command(requests)
+            current = requests[0] if command else None
+            if requests and not command:
+                current_status = "desktop"
+            if current != active or current_status != status:
+                if current_status == "desktop":
+                    print("Review the pending requests in the OpenCode terminal.", flush=True)
+                # fixed: a decision for an old request cannot apply to the next one.
+                session = uuid4().hex[:16]
+                active, status = current, current_status
+                task = ({"t": "task", "id": "opencode", "title": "Shell command", "s": "waiting",
+                         "text": "", "q": command} if command else None)
+            next_check = time.monotonic() + 0.5
+
+        if (active is not None and event is not None and event.get("t") == "answer"
+                and event.get("session") == session and event.get("id") == "opencode"
+                and type(event.get("approve")) is bool):
+            approve = event["approve"]
+            try:
+                accepted = opencode.reply(active, approve)
+            except OpenCodeError as error:
+                print(error, flush=True)
+                accepted = False
+                status = "offline"
+            if accepted:
+                result = "approved" if approve else "denied"
+                task = {**task, "s": result, "text": task["q"], "q": ""}
+            else:
+                session = uuid4().hex[:16]
+                task = None
+            active = None
+            next_check = 0
+
+        if hello or previous != (session, status, task):
+            send_snapshot(connection, session, [task] if task else [], opencode_status=status)
+
+
 def main():
-    port = sys.argv[1] if len(sys.argv) > 1 else "none"
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("port", nargs="?", default="none", help="serial port or 'none' for the terminal demo")
+    parser.add_argument("--opencode", action="store_true", help="show live requests from the local OpenCode 2 server")
+    args = parser.parse_args()
+    port = args.port
+    opencode = None
+    if args.opencode:
+        if port == "none":
+            parser.error("--opencode requires a serial port, such as COM9")
+        password = os.environ.get("OPENCODE_PASSWORD")
+        if not password:
+            parser.error("Set OPENCODE_PASSWORD to the local OpenCode server password.")
+        opencode = OpenCodePermissions(password, os.getcwd())
     if port == "none":
         run_demo()
         return
@@ -162,10 +249,14 @@ def main():
     try:
         import serial
     except ImportError:
-        sys.exit(f"Run from the repo root: uv run --project host host/host_serial.py {port}")
+        mode = " --opencode" if args.opencode else ""
+        sys.exit(f"Run from the repo root: uv run --project host host/host_serial.py {port}{mode}")
     try:
         with serial.Serial(port, BAUD_RATE, timeout=0.1, write_timeout=1) as connection:
-            run_demo(connection)
+            if opencode is not None:
+                run_opencode(connection, opencode)
+            else:
+                run_demo(connection)
     except serial.SerialException as error:
         sys.exit(f"Serial connection to {port} failed: {error}\n"
                  "Close Arduino's serial monitor and check the port name.")

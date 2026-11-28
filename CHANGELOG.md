@@ -4,6 +4,8 @@
 
 ### 2026-11-28
 
+- Added a live OpenCode mode to the Python host. Confirmed a real shell permission request on the handheld over COM9 with OpenCode 2.2.0. [OpenCode setup and test](README.md#review-live-opencode-requests)
+- Added **Allow once**, **Review on laptop**, and **OpenCode offline** labels to the console sketch. The sketch compiled for the ESP32-S3.
 - Updated the USB demo for the current wiring and terminal-style display. The selected task now fills the whole row, and each redraw clears the full screen.
 - Verified the board connection over native USB on COM9. Added the uv launch command and the display ground check to the README.
 - Removed the separate encoder test and the generic Wokwi download note. The whole-console test covers encoder turns and knob presses.

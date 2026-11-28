@@ -1,8 +1,8 @@
 # Handheld Agent Console
 
-An ESP32-S3 handheld with a terminal-style task list and physical controls for reviewing requests. The laptop hosts three scripted demo tasks over USB. Real agent integration is pending.
+An ESP32-S3 handheld with a terminal-style task list and physical controls for reviewing requests. The Python host runs three scripted demo tasks or connects to a local OpenCode session over USB.
 
-**Current status:** The host received the board's startup message and sent all three demo requests on COM9. The display and encoder passed their hardware tests. The status LED and push buttons have an [open wiring check](#open-wiring-check).
+**Current status** — A live OpenCode 2.2.0 shell permission request worked on the handheld over native USB on COM9. The scripted demo is still available. The physical LED and the push buttons with the LED jumper disconnected remain an [open wiring check](#open-wiring-check).
 
 ## Run the USB demo
 
@@ -17,6 +17,37 @@ An ESP32-S3 handheld with a terminal-style task list and physical controls for r
 4. Press **Ctrl+C** to stop the host and free the port before uploading again. Rerun the command to start a fresh demo.
 
 For a terminal-only run, use `uv run --project host host/host_serial.py none`. Enter `<task> y` or `<task> n` when each request appears.
+
+## Review live OpenCode requests
+
+Use OpenCode 2.2 and a model that can call tools. The project includes a rule that asks for permission before `git status --short`. [OpenCode configuration](opencode.jsonc)
+
+1. Plug the ESP32 into its native USB port and close Arduino's Serial Monitor. The demo firmware can handle live requests and calls the approval button **Approve**. The updated sketch labels the screen **OpenCode** and calls the button **Allow once**.
+2. From the repo root, start the local OpenCode server. Keep this window open and use the password it prints in the next two steps.
+
+   ```powershell
+   opencode serve --hostname 127.0.0.1 --port 4096
+   ```
+
+3. In a second PowerShell window in the repo root, open the OpenCode terminal. If needed, use `/connect` and `/models` to select a model. [Provider setup](https://opencode.ai/docs/providers/#setup)
+
+   ```powershell
+   $env:OPENCODE_PASSWORD = Read-Host 'OpenCode server password' -MaskInput
+   opencode --server http://127.0.0.1:4096
+   ```
+
+4. In a third PowerShell window in the repo root, start the Python host. Replace `COM9` if Arduino shows a different port. Wait for `Console connected.` and `OpenCode connected.`
+
+   ```powershell
+   $env:OPENCODE_PASSWORD = Read-Host 'OpenCode server password' -MaskInput
+   uv run --project host host/host_serial.py COM9 --opencode
+   ```
+
+5. Ask OpenCode to run exactly `git status --short` using its shell tool. Open the request on the handheld, turn the knob to **Deny**, and press **Action**. OpenCode should report that permission was denied. Repeat the prompt and choose **Approve** or **Allow once**. The command should run.
+
+The handheld can answer one short shell request at a time. Use the OpenCode terminal for requests with longer or multiple commands, file edits, or simultaneous requests. A decision in the terminal clears the matching handheld request. If USB disconnects, you can still answer in OpenCode.
+
+See the [OpenCode server setup](https://opencode.ai/docs/cli/web/#standalone) and [permissions reference](https://opencode.ai/docs/permissions/#approvals).
 
 ## Arduino setup
 
@@ -51,8 +82,8 @@ The TFT showed the commanded LED state changing on and off. The physical LED sta
 
 | Location | Contents |
 | --- | --- |
-| [Firmware](firmware/) | USB demo, color and whole-console tests, and ASCII display animation |
-| [Host](host/) | Python demo host and uv dependency files |
+| [Firmware](firmware/) | USB demo and OpenCode console, color and whole-console tests, and ASCII display animation |
+| [Host](host/) | Python host for the demo and OpenCode, with uv dependency files |
 | [Hardware](hardware/) | Current pin map and archived circuit source |
 | [Images](docs/images/) | Earlier circuit drawings |
 | [Wokwi prototype](firmware/wokwi/sketch/) | Earlier simulation with its original wiring |
