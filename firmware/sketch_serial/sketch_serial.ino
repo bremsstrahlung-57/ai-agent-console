@@ -1,186 +1,478 @@
-// Agent console, demo version: host sends agent events over USB serial,
-// device shows lanes and sends ALLOW / DENY back. No WiFi, no audio.
-// btn1 (GPIO7) = ALLOW, btn2 (GPIO15) = DENY, wheel = change focus.
-#include <SPI.h>
-#include <Adafruit_GFX.h>
-#include <Adafruit_ILI9341.h>
+#include <TFT_eSPI.h>
 
-#define TFT_CS 10
-#define TFT_DC 8
-#define TFT_RST 9
-#define ENC_CLK 4
-#define ENC_DT 5
-#define ENC_SW 6
-#define BTN_ALLOW 7
-#define BTN_DENY 15
-#define LED_PIN 21
+constexpr uint8_t ENC_CLK = 4;
+constexpr uint8_t ENC_DT = 5;
+constexpr uint8_t ENC_SW = 14;
+constexpr uint8_t ACTION_PIN = 16;
+constexpr uint8_t BACK_PIN = 15;
+constexpr uint8_t LED_PIN = 21;
+constexpr uint32_t BUTTON_DEBOUNCE_MS = 25;
+constexpr uint32_t HELLO_MS = 1000;
+constexpr uint32_t HOST_TIMEOUT_MS = 3500;
+constexpr uint32_t ANSWER_TIMEOUT_MS = 2000;
+constexpr uint32_t LED_TOGGLE_MS = 500;
 
-#define C_BG 0x0884
-#define C_FG 0xDF3E
-#define C_MUT 0x7C75
-#define C_RUN 0x4E9F
-#define C_BLK 0xFD84
-#define C_DONE 0x6F34
-#define C_SEL 0x1107
+constexpr int SCREEN_WIDTH = 320;
+constexpr int SCREEN_HEIGHT = 240;
+constexpr int LEFT = 16;
+constexpr int RIGHT = SCREEN_WIDTH - LEFT;
+constexpr int CONTENT_WIDTH = RIGHT - LEFT;
+constexpr int TEXT_CELL_WIDTH = 12;
+constexpr int FOOTER_TOP = 208;
+constexpr int MAX_TASKS = 3;
 
-#define S_RUN 0
-#define S_BLK 1
-#define S_DONE 2
-#define MAXA 4
+constexpr uint16_t GROUND = 0x10A2;
+constexpr uint16_t PANEL = 0x1943;
+constexpr uint16_t INK = 0xE77B;
+constexpr uint16_t MUTED = 0xA593;
+constexpr uint16_t RULE = 0x4288;
+constexpr uint16_t ACCENT = 0xBEB4;
+constexpr uint16_t AMBER = 0xEDCD;
 
-Adafruit_ILI9341 tft(&SPI, TFT_DC, TFT_CS, TFT_RST);
+enum TaskState : uint8_t { Running, Waiting, Approved, Denied };
+enum Choice : uint8_t { NoChoice, ChooseDeny, ChooseApprove };
 
-struct Agent {
-  char id[16]; char task[36]; char last[40]; char q[72];
-  int state; unsigned long t0, t1;
+struct Task {
+  char id[16];
+  char title[25];
+  char activity[49];
+  char question[73];
+  TaskState state;
 };
-Agent ag[MAXA];
-int nag = 0, focus = 0;
-bool dirty = true, full = true, ledOn = false;
-unsigned long lastDraw = 0, lastLed = 0;
-char line[256];
-int lineLen = 0;
 
-// 0 = wheel click (unused), 1 = ALLOW, 2 = DENY
-uint8_t btnPin[3] = {ENC_SW, BTN_ALLOW, BTN_DENY};
-bool btnLast[3] = {HIGH, HIGH, HIGH};
-unsigned long btnT[3] = {0, 0, 0};
-uint8_t encLast = 0;
-int8_t encAcc = 0;
+struct Button {
+  uint8_t pin;
+  bool sample = false;
+  bool pressed = false;
+  uint32_t changedAt = 0;
 
-// 1 = pressed, 2 = released, 0 = nothing
-int edge(int i) {
-  bool v = digitalRead(btnPin[i]);
-  if (v != btnLast[i] && millis() - btnT[i] > 25) { btnT[i] = millis(); btnLast[i] = v; return v ? 2 : 1; }
-  return 0;
-}
-
-int readEnc() {
-  static const int8_t tbl[16] = {0,-1,1,0, 1,0,0,-1, -1,0,0,1, 0,1,-1,0};
-  uint8_t s = (digitalRead(ENC_CLK) << 1) | digitalRead(ENC_DT);
-  encAcc += tbl[(encLast << 2) | s];
-  encLast = s;
-  if (encAcc >= 4) { encAcc = 0; return 1; }
-  if (encAcc <= -4) { encAcc = 0; return -1; }
-  return 0;
-}
-
-// Pull "key":"value" out of a flat JSON line.
-bool getStr(const char* s, const char* key, char* out, size_t n) {
-  char pat[24];
-  snprintf(pat, sizeof pat, "\"%s\":\"", key);
-  const char* p = strstr(s, pat);
-  if (!p) return false;
-  p += strlen(pat);
-  size_t i = 0;
-  while (*p && *p != '"' && i < n - 1) { if (*p == '\\' && p[1]) p++; out[i++] = *p++; }
-  out[i] = 0;
-  return true;
-}
-
-int findAgent(const char* id, bool create) {
-  for (int i = 0; i < nag; i++) if (!strcmp(ag[i].id, id)) return i;
-  if (!create || nag >= MAXA) return -1;
-  memset(&ag[nag], 0, sizeof(Agent));
-  strncpy(ag[nag].id, id, 15);
-  ag[nag].t0 = millis();
-  return nag++;
-}
-
-void handleLine(const char* s) {
-  char t[12], id[16], v[16];
-  if (!getStr(s, "t", t, sizeof t) || !getStr(s, "id", id, sizeof id)) return;
-  int i = findAgent(id, !strcmp(t, "reg"));
-  if (i < 0) return;
-  if (!strcmp(t, "reg")) {
-    getStr(s, "task", ag[i].task, sizeof ag[i].task);
-    ag[i].state = S_RUN; ag[i].t0 = millis(); ag[i].t1 = 0;
-  } else if (!strcmp(t, "log")) {
-    getStr(s, "text", ag[i].last, sizeof ag[i].last);
-  } else if (!strcmp(t, "ask")) {
-    getStr(s, "q", ag[i].q, sizeof ag[i].q);
-    ag[i].state = S_BLK;
-  } else if (!strcmp(t, "state") && getStr(s, "s", v, sizeof v)) {
-    if (!strcmp(v, "done")) { ag[i].state = S_DONE; ag[i].t1 = millis(); }
-    else if (!strcmp(v, "blocked")) ag[i].state = S_BLK;
-    else { ag[i].state = S_RUN; ag[i].t1 = 0; }
+  void begin() {
+    pinMode(pin, INPUT_PULLUP);
+    pressed = sample = digitalRead(pin) == LOW;
   }
-  dirty = true;
+
+  bool readPress(uint32_t now) {
+    const bool down = digitalRead(pin) == LOW;
+    if (down != sample) {
+      sample = down;
+      changedAt = now;
+    }
+    if (sample == pressed || now - changedAt < BUTTON_DEBOUNCE_MS) return false;
+    pressed = sample;
+    return pressed;
+  }
+};
+
+TFT_eSPI tft;
+TFT_eSprite frame(&tft);
+TFT_eSPI* screen = &tft;
+Button knob{ENC_SW};
+Button action{ACTION_PIN};
+Button back{BACK_PIN};
+
+portMUX_TYPE encoderLock = portMUX_INITIALIZER_UNLOCKED;
+DRAM_ATTR const int8_t encoderTable[16] = {
+   0, -1,  1,  0,
+   1,  0,  0, -1,
+  -1,  0,  0,  1,
+   0,  1, -1,  0
+};
+uint8_t encoderState = 0;
+int8_t encoderTransitions = 0;
+int encoderSteps = 0;
+
+Task tasks[MAX_TASKS] = {};
+int taskCount = 0;
+int focus = 0;
+bool details = false;
+Choice choice = NoChoice;
+bool sending = false;
+bool answerTimedOut = false;
+uint32_t answerSentAt = 0;
+bool dirty = true;
+
+char session[17] = "";
+bool online = false;
+uint32_t lastHelloAt = 0;
+uint32_t hostSeenAt = 0;
+char serialLine[256];
+size_t serialLength = 0;
+bool droppingLine = false;
+bool ledOn = false;
+bool ledBlinking = false;
+uint32_t ledChangedAt = 0;
+
+uint8_t ARDUINO_ISR_ATTR readEncoderPins() {
+  return (digitalRead(ENC_CLK) << 1) | digitalRead(ENC_DT);
+}
+
+void ARDUINO_ISR_ATTR trackEncoder() {
+  portENTER_CRITICAL_ISR(&encoderLock);
+  const uint8_t state = readEncoderPins();
+  if ((encoderState ^ state) == 3) {
+    encoderTransitions = 0;
+  } else {
+    encoderTransitions += encoderTable[(encoderState << 2) | state];
+  }
+  encoderState = state;
+  if (encoderTransitions == 4 || encoderTransitions == -4) {
+    encoderSteps += encoderTransitions / 4;
+    encoderTransitions = 0;
+  }
+  portEXIT_CRITICAL_ISR(&encoderLock);
+}
+
+int takeEncoderSteps() {
+  portENTER_CRITICAL(&encoderLock);
+  const int steps = encoderSteps;
+  encoderSteps = 0;
+  portEXIT_CRITICAL(&encoderLock);
+  return steps;
+}
+
+bool readField(const char* line, const char* key, char* value, size_t size) {
+  char pattern[20];
+  snprintf(pattern, sizeof pattern, "\"%s\":\"", key);
+  const char* cursor = strstr(line, pattern);
+  if (!cursor) return false;
+  cursor += strlen(pattern);
+  size_t length = 0;
+  while (*cursor && *cursor != '"') {
+    if (*cursor == '\\' && cursor[1]) cursor++;
+    if (length == size - 1) return false;
+    value[length++] = *cursor++;
+  }
+  value[length] = '\0';
+  return *cursor == '"';
+}
+
+bool isIdentifier(const char* value) {
+  return value[0] && strspn(value, "abcdefghijklmnopqrstuvwxyz0123456789-") == strlen(value);
+}
+
+void clearChoice() {
+  choice = NoChoice;
+  sending = false;
+  answerTimedOut = false;
+}
+
+void handleLine(const char* line) {
+  char type[8];
+  if (!readField(line, "t", type, sizeof type)) return;
+
+  if (!strcmp(type, "demo")) {
+    char incoming[sizeof session];
+    if (!readField(line, "session", incoming, sizeof incoming) || !isIdentifier(incoming)) return;
+    if (strcmp(session, incoming)) {
+      strcpy(session, incoming);
+      taskCount = 0;
+      focus = 0;
+      details = false;
+      clearChoice();
+      dirty = true;
+    }
+    hostSeenAt = millis();
+    if (!online) {
+      online = true;
+      dirty = true;
+    }
+    return;
+  }
+
+  if (strcmp(type, "task") || !online) return;
+  Task incoming = {};
+  char state[12];
+  if (!readField(line, "id", incoming.id, sizeof incoming.id) || !isIdentifier(incoming.id)
+      || !readField(line, "title", incoming.title, sizeof incoming.title)
+      || !readField(line, "s", state, sizeof state)
+      || !readField(line, "text", incoming.activity, sizeof incoming.activity)
+      || !readField(line, "q", incoming.question, sizeof incoming.question)) return;
+  if (!strcmp(state, "running")) incoming.state = Running;
+  else if (!strcmp(state, "waiting") && incoming.question[0]) incoming.state = Waiting;
+  else if (!strcmp(state, "approved")) incoming.state = Approved;
+  else if (!strcmp(state, "denied")) incoming.state = Denied;
+  else return;
+
+  for (int i = 0; i < taskCount; i++) {
+    Task& task = tasks[i];
+    if (strcmp(task.id, incoming.id)) continue;
+    if (task.state != incoming.state || strcmp(task.title, incoming.title)
+        || strcmp(task.activity, incoming.activity) || strcmp(task.question, incoming.question)) {
+      if (i == focus && task.state != incoming.state) clearChoice();
+      task = incoming;
+      dirty = true;
+    }
+    return;
+  }
+  if (taskCount < MAX_TASKS) {
+    tasks[taskCount++] = incoming;
+    dirty = true;
+  }
 }
 
 void readSerial() {
   while (Serial.available()) {
-    char c = Serial.read();
-    if (c == '\n') { line[lineLen] = 0; if (lineLen && line[0] == '{') handleLine(line); lineLen = 0; }
-    else if (c != '\r' && lineLen < (int)sizeof(line) - 1) line[lineLen++] = c;
+    const char c = Serial.read();
+    if (c == '\n') {
+      if (!droppingLine && serialLength && serialLine[0] == '{') {
+        serialLine[serialLength] = '\0';
+        handleLine(serialLine);
+      }
+      serialLength = 0;
+      droppingLine = false;
+    } else if (c != '\r' && !droppingLine) {
+      if (serialLength < sizeof serialLine - 1) serialLine[serialLength++] = c;
+      else droppingLine = true;
+    }
   }
 }
 
-void answer(bool ok) {
-  if (!nag || ag[focus].state != S_BLK) return;
-  Serial.printf("{\"t\":\"answer\",\"id\":\"%s\",\"approve\":%s}\n", ag[focus].id, ok ? "true" : "false");
-  ag[focus].state = S_RUN;
-  ag[focus].q[0] = 0;
-  strncpy(ag[focus].last, ok ? "allowed by you" : "denied by you", 39);
+int waitingCount() {
+  int count = 0;
+  for (int i = 0; i < taskCount; i++) {
+    if (tasks[i].state == Waiting) count++;
+  }
+  return count;
+}
+
+bool demoComplete() {
+  if (taskCount < MAX_TASKS) return false;
+  for (int i = 0; i < taskCount; i++) {
+    if (tasks[i].state == Running || tasks[i].state == Waiting) return false;
+  }
+  return true;
+}
+
+void sendAnswer(uint32_t now) {
+  Serial.printf("{\"t\":\"answer\",\"session\":\"%s\",\"id\":\"%s\",\"approve\":%s}\n",
+                session, tasks[focus].id, choice == ChooseApprove ? "true" : "false");
+  sending = true;
+  answerSentAt = now;
   dirty = true;
 }
 
-uint16_t stateColor(int s) { return s == S_RUN ? C_RUN : s == S_BLK ? C_BLK : C_DONE; }
+const char* statusLabel(TaskState state) {
+  switch (state) {
+    case Running: return "Running";
+    case Waiting: return "Review";
+    case Approved: return "Approved";
+    case Denied: return "Denied";
+  }
+  return "";
+}
+
+void label(const char* text, int x, int y, uint16_t color, uint8_t datum) {
+  if (!*text) return;
+  screen->setTextDatum(datum);
+  screen->setTextColor(color);
+  screen->drawString(text, x, y, 1);
+}
+
+void wrappedLabel(const char* text, int y) {
+  constexpr size_t LINE_CHARS = CONTENT_WIDTH / TEXT_CELL_WIDTH;
+  for (int row = 0; row < 4 && *text; row++, y += 18) {
+    size_t length = strlen(text);
+    if (length > LINE_CHARS) {
+      length = LINE_CHARS;
+      while (length && text[length] != ' ') length--;
+      if (!length) length = LINE_CHARS;
+    }
+    char line[LINE_CHARS + 1];
+    memcpy(line, text, length);
+    line[length] = '\0';
+    label(line, LEFT, y, INK, TL_DATUM);
+    text += length;
+    while (*text == ' ') text++;
+  }
+}
+
+void header(const char* title) {
+  label(title, LEFT, 14, ACCENT, TL_DATUM);
+  label("USB demo", RIGHT, 14, MUTED, TR_DATUM);
+  for (int x = LEFT; x < RIGHT; x += TEXT_CELL_WIDTH) {
+    screen->fillRect(x, 39, TEXT_CELL_WIDTH / 2, 1, RULE);
+  }
+}
+
+void footer(const char* left, const char* right) {
+  screen->fillRect(0, FOOTER_TOP, SCREEN_WIDTH, SCREEN_HEIGHT - FOOTER_TOP, PANEL);
+  label(left, LEFT, FOOTER_TOP + 8, MUTED, TL_DATUM);
+  label(right, RIGHT, FOOTER_TOP + 8, MUTED, TR_DATUM);
+}
+
+void drawTaskRow(const Task& task, int y, bool selected) {
+  constexpr int TITLE_COLUMNS = CONTENT_WIDTH / TEXT_CELL_WIDTH - 10;
+  char title[TITLE_COLUMNS + 1];
+  if (snprintf(title, sizeof title, "%s", task.title) > TITLE_COLUMNS) {
+    memcpy(title + TITLE_COLUMNS - 3, "...", 3);
+  }
+  if (selected) screen->fillRect(0, y, SCREEN_WIDTH, 30, ACCENT);
+  const uint16_t statusColor = online && task.state == Waiting ? AMBER : MUTED;
+  label(title, LEFT, y + 7, selected ? GROUND : INK, TL_DATUM);
+  label(statusLabel(task.state), RIGHT, y + 7, selected ? GROUND : statusColor, TR_DATUM);
+}
+
+void drawOverview() {
+  header("Agent console");
+  const int count = waitingCount();
+  char summary[24];
+  if (!online) {
+    strcpy(summary, taskCount ? "Host offline" : "Waiting for host");
+  } else if (count) {
+    snprintf(summary, sizeof summary, "%d request%s waiting", count, count == 1 ? "" : "s");
+  } else {
+    strcpy(summary, demoComplete() ? "Demo complete" : "No requests waiting");
+  }
+
+  label(summary, LEFT, 53, online && count ? AMBER : INK, TL_DATUM);
+  if (!taskCount) {
+    label("Connect USB and run", LEFT, 101, MUTED, TL_DATUM);
+    label("host_serial.py", LEFT, 121, MUTED, TL_DATUM);
+    return;
+  }
+
+  label("Task", LEFT, 82, MUTED, TL_DATUM);
+  label("Status", RIGHT, 82, MUTED, TR_DATUM);
+  screen->fillRect(LEFT, 100, CONTENT_WIDTH, 1, RULE);
+  for (int i = 0; i < taskCount; i++) {
+    drawTaskRow(tasks[i], 105 + i * 30, i == focus);
+  }
+  footer("Turn: pick", "Action: open");
+}
+
+void drawChoice(const char* text, int x, bool selected) {
+  constexpr int WIDTH = (CONTENT_WIDTH - 8) / 2;
+  screen->fillRect(x, 160, WIDTH, 36, selected ? ACCENT : PANEL);
+  label(text, x + WIDTH / 2, 170, selected ? GROUND : INK, TC_DATUM);
+}
+
+void drawDetails() {
+  const Task& task = tasks[focus];
+  const bool review = task.state == Waiting;
+  header(review ? "Review request" : "Task details");
+  label(task.title, LEFT, 54, review && online ? AMBER : INK, TL_DATUM);
+  screen->fillRect(LEFT, 76, CONTENT_WIDTH, 1, RULE);
+  wrappedLabel(review ? task.question : task.activity, 85);
+  if (!online) {
+    label("Host offline", LEFT, 171, MUTED, TL_DATUM);
+  } else if (sending) {
+    label("Sending decision...", LEFT, 171, MUTED, TL_DATUM);
+    footer("", "");
+    return;
+  } else if (review) {
+    drawChoice("Deny", LEFT, choice == ChooseDeny);
+    drawChoice("Approve", LEFT + (CONTENT_WIDTH + 8) / 2, choice == ChooseApprove);
+  } else {
+    label(statusLabel(task.state), LEFT, 171, ACCENT, TL_DATUM);
+  }
+
+  const char* hint = "";
+  if (online && review) {
+    if (answerTimedOut) hint = "Turn to retry";
+    else hint = choice == NoChoice ? "Turn: choose" : "Action: send";
+  }
+  footer(hint, "Back: list");
+}
 
 void draw() {
-  if (full) { tft.fillScreen(C_BG); full = false; }
-  tft.setTextWrap(false);
-  int waiting = 0;
-  for (int i = 0; i < nag; i++) if (ag[i].state == S_BLK) waiting++;
-  tft.fillRect(0, 0, 240, 26, C_BG);
-  tft.setTextSize(1); tft.setTextColor(C_MUT);
-  tft.setCursor(8, 9); tft.print("agent console");
-  tft.setCursor(150, 9); tft.printf("%d waiting", waiting);
-  for (int i = 0; i < MAXA; i++) {
-    int y = 30 + i * 52;
-    tft.fillRect(0, y, 240, 50, (i == focus && i < nag) ? C_SEL : C_BG);
-    if (i >= nag) continue;
-    if (i == focus) tft.fillRect(0, y, 3, 50, C_RUN);
-    tft.fillCircle(16, y + 16, 5, stateColor(ag[i].state));
-    tft.setTextColor(C_FG); tft.setTextSize(2); tft.setCursor(30, y + 6); tft.print(ag[i].id);
-    unsigned long e = ((ag[i].t1 ? ag[i].t1 : millis()) - ag[i].t0) / 1000;
-    tft.setTextSize(1); tft.setTextColor(C_MUT);
-    tft.setCursor(190, y + 10); tft.printf("%02lu:%02lu", e / 60, e % 60);
-    tft.setCursor(30, y + 30); tft.print(ag[i].last[0] ? ag[i].last : ag[i].task);
+  // fixed: clear all 320 columns of the landscape sprite.
+  screen->fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, GROUND);
+  if (details) drawDetails();
+  else drawOverview();
+  if (screen == &frame) frame.pushSprite(0, 0);
+}
+
+void updateControls(uint32_t now) {
+  const int steps = takeEncoderSteps();
+  const bool backPressed = back.readPress(now);
+  const bool actionPressed = action.readPress(now);
+  const bool knobPressed = knob.readPress(now);
+  if (!taskCount) return;
+
+  if (details) {
+    if (sending) return;
+    if (backPressed) {
+      details = false;
+      clearChoice();
+      dirty = true;
+    } else if (online && tasks[focus].state == Waiting) {
+      if (steps) {
+        choice = steps > 0 ? ChooseApprove : ChooseDeny;
+        answerTimedOut = false;
+        dirty = true;
+      } else if (actionPressed && choice != NoChoice) {
+        sendAnswer(now);
+      }
+    }
+    return;
   }
-  tft.fillRect(0, 242, 240, 54, C_BG);
-  if (nag && ag[focus].state == S_BLK) {
-    tft.drawRect(2, 244, 236, 50, C_BLK);
-    tft.setTextSize(1); tft.setTextColor(C_BLK); tft.setCursor(8, 250); tft.print("ALLOW?");
-    tft.setTextWrap(true); tft.setTextColor(C_FG); tft.setCursor(8, 264); tft.print(ag[focus].q);
-    tft.setTextWrap(false);
+
+  if (steps) {
+    focus = ((focus + steps) % taskCount + taskCount) % taskCount;
+    dirty = true;
   }
-  tft.fillRect(0, 300, 240, 20, C_BG);
-  tft.setTextSize(1); tft.setTextColor(C_MUT); tft.setCursor(8, 306);
-  tft.print("wheel: focus  btn1: ALLOW  btn2: DENY");
+  if (!backPressed && !steps && (actionPressed || knobPressed)) {
+    details = true;
+    dirty = true;
+  }
+}
+
+void updateLed(uint32_t now) {
+  const bool blinking = online && waitingCount() > 0;
+  if (blinking != ledBlinking || (blinking && now - ledChangedAt >= LED_TOGGLE_MS)) {
+    ledOn = blinking && !ledOn;
+    ledBlinking = blinking;
+    ledChangedAt = now;
+    digitalWrite(LED_PIN, ledOn ? HIGH : LOW);
+  }
 }
 
 void setup() {
+  // fixed: keep a full host update while the TFT is transferring a frame.
+  Serial.setRxBufferSize(1024);
   Serial.begin(115200);
-  pinMode(ENC_CLK, INPUT_PULLUP); pinMode(ENC_DT, INPUT_PULLUP); pinMode(ENC_SW, INPUT_PULLUP);
-  pinMode(BTN_ALLOW, INPUT_PULLUP); pinMode(BTN_DENY, INPUT_PULLUP);
+  pinMode(ENC_CLK, INPUT_PULLUP);
+  pinMode(ENC_DT, INPUT_PULLUP);
+  knob.begin();
+  action.begin();
+  back.begin();
   pinMode(LED_PIN, OUTPUT);
-  encLast = (digitalRead(ENC_CLK) << 1) | digitalRead(ENC_DT);
-  SPI.begin(12, 13, 11, 10);
-  tft.begin(); tft.setRotation(0);
+  digitalWrite(LED_PIN, LOW);
+  encoderState = readEncoderPins();
+  // fixed: capture knob turns while the TFT is transferring a frame.
+  attachInterrupt(ENC_CLK, trackEncoder, CHANGE);
+  attachInterrupt(ENC_DT, trackEncoder, CHANGE);
+
+  tft.init();
+  tft.setRotation(1);
+  if (frame.createSprite(SCREEN_WIDTH, SCREEN_HEIGHT)) screen = &frame;
+  screen->setTextWrap(false);
+  screen->setTextSize(2);
   Serial.println("{\"t\":\"hello\"}");
+  lastHelloAt = millis();
 }
 
 void loop() {
   readSerial();
-  int d = readEnc();
-  if (d && nag) { focus = (focus + d + nag) % nag; dirty = true; }
-  edge(0);
-  if (edge(1) == 1) answer(true);
-  if (edge(2) == 1) answer(false);
-  if (dirty || millis() - lastDraw > 1000) { draw(); dirty = false; lastDraw = millis(); }
-  bool anyBlk = false;
-  for (int i = 0; i < nag; i++) if (ag[i].state == S_BLK) anyBlk = true;
-  if (anyBlk) { if (millis() - lastLed > 500) { lastLed = millis(); ledOn = !ledOn; digitalWrite(LED_PIN, ledOn); } }
-  else if (ledOn) { ledOn = false; digitalWrite(LED_PIN, LOW); }
+  const uint32_t now = millis();
+  if (now - lastHelloAt >= HELLO_MS) {
+    Serial.println("{\"t\":\"hello\"}");
+    lastHelloAt = now;
+  }
+  if (online && now - hostSeenAt >= HOST_TIMEOUT_MS) {
+    online = false;
+    clearChoice();
+    dirty = true;
+  }
+  if (sending && now - answerSentAt >= ANSWER_TIMEOUT_MS) {
+    clearChoice();
+    answerTimedOut = true;
+    dirty = true;
+  }
+  updateControls(now);
+  updateLed(now);
+  if (dirty) {
+    draw();
+    dirty = false;
+  }
 }

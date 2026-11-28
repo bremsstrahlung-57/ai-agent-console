@@ -1,132 +1,178 @@
-"""Terminal host for the agent console (serial version).
+"""Run the scripted USB console demo. All task activity is simulated."""
 
-    pip install pyserial
-    python host/host_serial.py COM5            # Windows (the ESP32-S3 UART port)
-    python host/host_serial.py /dev/ttyACM0    # Linux / mac
-    python host/host_serial.py none            # no device: answer here, e.g.  refactor y
-
-Device buttons: btn1 (GPIO7) = ALLOW, btn2 (GPIO15) = DENY.
-Tasks run harmless echo commands; edit TASKS to change the demo.
-"""
 import json
-import os
 import queue
-import subprocess
 import sys
 import threading
 import time
+from dataclasses import dataclass
+from uuid import uuid4
 
-os.system("")  # enables ANSI colors in Windows terminals
-PORT = sys.argv[1] if len(sys.argv) > 1 else "none"
-GREEN, AMBER, CYAN, RED, DIM, END = "\033[92m", "\033[93m", "\033[96m", "\033[91m", "\033[2m", "\033[0m"
-
-TASKS = [
-    {"id": "refactor", "task": "Refactor auth module", "steps": [
-        ("log", "scanning 212 files"), ("wait", 3),
-        ("ask", "Delete 14 unused files in /auth/legacy?", "echo deleted 14 files - simulated"),
-        ("log", "rewriting token refresh"), ("wait", 4), ("log", "type check passed")]},
-    {"id": "ci-fix", "task": "Fix flaky CI tests", "steps": [
-        ("log", "pulled last 30 runs"), ("wait", 5),
-        ("ask", "Re-run the full test suite on main? (~12 min)", "echo suite started - simulated"),
-        ("log", "pinned seed in test_cache"), ("wait", 3), ("log", "all green x10")]},
-    {"id": "papers", "task": "Summarize 40 papers", "steps": [
-        ("log", "fetching PDFs"), ("wait", 6),
-        ("ask", "Download 40 PDFs (1.2 GB)?", "echo download started - simulated"),
-        ("log", "clustering by topic"), ("wait", 4), ("log", "digest.md written")]},
-]
-
-print_lock = threading.Lock()
-write_lock = threading.Lock()
-answers = {}
-ser = None
+BAUD_RATE = 115200
+SCRIPTS = (
+    ("auth", "Auth cleanup", "Checking the sample project.", 3,
+     "Remove 3 unused files from the demo project?", "File removal simulated."),
+    ("ci", "CI checks", "Reading sample test results.", 6,
+     "Run the sample test suite again?", "Test run simulated."),
+    ("papers", "Paper digest", "Reading the sample paper list.", 9,
+     "Download 5 papers for the sample digest?", "Paper download simulated."),
+)
 
 
-def say(color, text):
-    with print_lock:
-        print(f"{color}{time.strftime('%H:%M:%S')}  {text}{END}", flush=True)
+@dataclass
+class Task:
+    id: str
+    title: str
+    activity: str
+    delay: int
+    question: str
+    approval_activity: str
+    state: str = "running"
+
+    def message(self):
+        return {
+            "t": "task",
+            "id": self.id,
+            "title": self.title,
+            "s": self.state,
+            "text": self.activity,
+            "q": self.question if self.state == "waiting" else "",
+        }
+
+    def decide(self, approve):
+        if self.state != "waiting":
+            return False
+        self.state = "approved" if approve else "denied"
+        self.activity = self.approval_activity if approve else "Demo action skipped."
+        print(f"[{self.id}] {self.state.capitalize()}. {self.activity}", flush=True)
+        return True
 
 
-def send(obj):
-    if not ser:
-        return
-    with write_lock:
-        ser.write((json.dumps(obj, separators=(",", ":")) + "\n").encode())
-        ser.flush()
-
-
-def device_reader():
-    buf = b""
+def serial_messages(connection):
+    buffer = bytearray()
+    dropping = False
     while True:
-        buf += ser.read(256)
-        while b"\n" in buf:
-            raw, buf = buf.split(b"\n", 1)
-            raw = raw.strip()
-            if not raw.startswith(b"{"):
+        chunk = connection.read(256)
+        for byte in chunk:
+            if byte == 10:
+                if not dropping:
+                    try:
+                        event = json.loads(buffer)
+                    except ValueError:
+                        pass
+                    else:
+                        if isinstance(event, dict):
+                            yield event
+                buffer.clear()
+                dropping = False
+            elif not dropping:
+                if len(buffer) < 255:
+                    buffer.append(byte)
+                else:
+                    dropping = True
+        yield None
+
+
+def terminal_messages():
+    commands = queue.Queue()
+
+    def read_commands():
+        for line in sys.stdin:
+            commands.put(line)
+        commands.put(None)
+
+    threading.Thread(target=read_commands, daemon=True).start()
+    print("Type <task> y to approve or <task> n to deny. Tasks: auth, ci, papers.", flush=True)
+    while True:
+        try:
+            line = commands.get(timeout=0.1)
+        except queue.Empty:
+            yield None
+            continue
+        if line is None:
+            return
+        parts = line.lower().split()
+        if len(parts) == 2 and parts[1] in ("y", "n"):
+            yield {"t": "answer", "id": parts[0], "approve": parts[1] == "y"}
+        else:
+            print("Use <task> y or <task> n.", flush=True)
+            yield None
+
+
+def send_snapshot(connection, session, tasks):
+    messages = [{"t": "demo", "session": session}, *(task.message() for task in tasks.values())]
+    packet = "".join(json.dumps(message, separators=(",", ":")) + "\n" for message in messages)
+    connection.write(packet.encode("ascii"))
+
+
+def run_demo(connection=None):
+    tasks = {script[0]: Task(*script) for script in SCRIPTS}
+    session = uuid4().hex[:16]
+    started_at = None
+    finished = False
+    if connection is not None:
+        print("Waiting for the console to connect...", flush=True)
+        messages = serial_messages(connection)
+    else:
+        messages = terminal_messages()
+
+    for event in messages:
+        now = time.monotonic()
+        hello = event is not None and event.get("t") == "hello"
+        if started_at is None:
+            if connection is not None and not hello:
                 continue
-            try:
-                ev = json.loads(raw)
-            except ValueError:
-                continue
-            if ev.get("t") == "answer" and ev.get("id") in answers:
-                answers[ev["id"]].put(bool(ev.get("approve")))
+            started_at = now
+            print("Demo started. All task activity is simulated.", flush=True)
+
+        changed = False
+        for task in tasks.values():
+            if task.state == "running" and now - started_at >= task.delay:
+                task.state = "waiting"
+                print(f"[{task.id}] Review: {task.question}", flush=True)
+                changed = True
+
+        if event is not None and event.get("t") == "answer":
+            task_id = event.get("id")
+            approve = event.get("approve")
+            if (isinstance(task_id, str) and task_id in tasks and type(approve) is bool
+                    and (connection is None or event.get("session") == session)):
+                accepted = tasks[task_id].decide(approve)
+                changed = changed or accepted
+                if connection is None and not accepted:
+                    print(f"[{task_id}] No request waiting.", flush=True)
+
+        if connection is not None and (hello or changed):
+            send_snapshot(connection, session, tasks)
+
+        if not finished and all(task.state in ("approved", "denied") for task in tasks.values()):
+            print("Demo complete.", flush=True)
+            if connection is None:
+                return
+            finished = True
+            print("Press Ctrl+C to close the demo.", flush=True)
 
 
-def stdin_reader():
-    for line in sys.stdin:
-        parts = line.split()
-        if len(parts) == 2 and parts[0] in answers:
-            answers[parts[0]].put(parts[1].lower().startswith("y"))
+def main():
+    port = sys.argv[1] if len(sys.argv) > 1 else "none"
+    if port == "none":
+        run_demo()
+        return
 
-
-def run_agent(t, delay):
-    aid = t["id"]
-    time.sleep(delay)
-    send({"t": "reg", "id": aid, "task": t["task"]})
-    say(CYAN, f"[{aid}] started: {t['task']}")
-    for step in t["steps"]:
-        kind = step[0]
-        if kind == "log":
-            say(DIM, f"[{aid}] {step[1]}")
-            send({"t": "log", "id": aid, "text": step[1]})
-        elif kind == "wait":
-            time.sleep(step[1])
-        elif kind == "ask":
-            q = answers[aid]
-            while not q.empty():
-                q.get_nowait()  # drop stale button presses
-            say(AMBER, f"[{aid}] BLOCKED, needs permission: {step[1]}")
-            send({"t": "ask", "id": aid, "q": step[1]})
-            if q.get():
-                say(GREEN, f"[{aid}] ALLOWED")
-                r = subprocess.run(step[2], shell=True, capture_output=True, text=True)
-                say(DIM, f"[{aid}] $ {step[2]}  ->  {(r.stdout or r.stderr).strip()}")
-                send({"t": "log", "id": aid, "text": "allowed, command ran"})
-            else:
-                say(RED, f"[{aid}] DENIED, step skipped")
-                send({"t": "log", "id": aid, "text": "denied, step skipped"})
-            send({"t": "state", "id": aid, "s": "running"})
-    send({"t": "state", "id": aid, "s": "done"})
-    say(GREEN, f"[{aid}] done")
+    try:
+        import serial
+    except ImportError:
+        sys.exit(f"Run from the repo root: uv run --project host host/host_serial.py {port}")
+    try:
+        with serial.Serial(port, BAUD_RATE, timeout=0.1, write_timeout=1) as connection:
+            run_demo(connection)
+    except serial.SerialException as error:
+        sys.exit(f"Serial connection to {port} failed: {error}\n"
+                 "Close Arduino's serial monitor and check the port name.")
 
 
 if __name__ == "__main__":
-    if PORT != "none":
-        try:
-            import serial
-            ser = serial.Serial(PORT, 115200, timeout=0.1)
-        except Exception as e:
-            sys.exit(f"could not open {PORT}: {e}\nclose Arduino's serial monitor and check the port name")
-        time.sleep(2.5)  # the board resets when the port opens
-    for t in TASKS:
-        answers[t["id"]] = queue.Queue()
-    if ser:
-        threading.Thread(target=device_reader, daemon=True).start()
-    else:
-        say(DIM, "no device: answer by typing   <agent> y   or   <agent> n")
-        threading.Thread(target=stdin_reader, daemon=True).start()
-    threads = [threading.Thread(target=run_agent, args=(t, i * 2)) for i, t in enumerate(TASKS)]
-    for th in threads:
-        th.start()
-    for th in threads:
-        th.join()
-    say(GREEN, "all tasks finished")
+    try:
+        main()
+    except KeyboardInterrupt:
+        pass

@@ -2,13 +2,19 @@
 
 ## Unreleased
 
+### 2026-11-28
+
+- Updated the USB demo for the current wiring and terminal-style display. The selected task now fills the whole row, and each redraw clears the full screen.
+- Verified the board connection over native USB on COM9. Added the uv launch command and the display ground check to the README.
+- Removed the separate encoder test and the generic Wokwi download note. The whole-console test covers encoder turns and knob presses.
+
 ### 2026-11-26
 
 - Switched the display sketches to TFT_eSPI. Recorded the working ESP32-S3 wiring, 10 MHz SPI setting, and library fix for the reboot loop.
 - Added a display color test, a display animation, and an on-screen rotary encoder test. The display color test and rotary encoder test passed on the board.
 - Moved the encoder switch to GPIO14 and the Action button to GPIO16 to free GPIO6 and GPIO7 for the display.
 - Replaced the earlier hardware check with a whole-console test for display colors, encoder turns, three button inputs, and the status LED.
-- Completed the breadboard assembly. The status LED stays dark, and both push buttons stopped responding when the LED jumper was removed. [Open wiring check](README.md#open-wiring-check)
+- Completed the breadboard assembly. The status LED stayed dark during testing, and both push buttons stopped responding when the LED jumper was removed. [Open wiring check](README.md#open-wiring-check)
 
 ### 2026-11-25
 

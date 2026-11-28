@@ -4,7 +4,7 @@ Verified wiring for the KMRTM28028-SPI, a 2.8-inch 240×320 ILI9341 display. Use
 
 | Component | Pin | ESP32-S3 connection |
 |---|---|---|
-| KMRTM28028-SPI | VCC | 5V/3V3 |
+| KMRTM28028-SPI | VCC | 5V (used on the prototype) or 3V3 |
 |  | GND | GND |
 |  | CS | GPIO10 |
 |  | RESET | GPIO6 |
@@ -31,6 +31,6 @@ Verified wiring for the KMRTM28028-SPI, a 2.8-inch 240×320 ILI9341 display. Use
 | Status LED | GPIO side | GPIO21 → 220 Ω resistor → LED anode (long leg) |
 |  | Cathode (short leg) | GND |
 
-Connect the ground side of both push buttons to ESP32 GND through a connection that stays in place when the status LED is disconnected.
+Use opposite sides of each four-leg tactile switch. Connect the ground side of both push buttons to ESP32 GND through a connection that stays in place when the status LED is disconnected.
 
-The [USB demo sketch](../firmware/sketch_serial/sketch_serial.ino) still uses the pins in the [earlier circuit drawing](../docs/images/agent-console-latest-updated.png). Update its pin definitions before using it with this map.
+The [USB demo sketch](../firmware/sketch_serial/sketch_serial.ino) uses these control pins and the project’s TFT_eSPI setup.
