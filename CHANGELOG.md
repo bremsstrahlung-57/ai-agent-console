@@ -4,6 +4,8 @@
 
 ### 2026-11-28
 
+- Added a 15-second idle screen that cycles through pictures and videos from `public/`. New tasks, control input, and changed host messages bring back the console. [Idle media setup](README.md#idle-screen)
+- Compiled the ESP32-S3 sketch with both videos and the picture. A firmware simulation checked rotation, wake-up, and approval controls.
 - Added a live OpenCode mode to the Python host. Confirmed a real shell permission request on the handheld over COM9 with OpenCode 2.2.0. [OpenCode setup and test](README.md#review-live-opencode-requests)
 - Added **Allow once**, **Review on laptop**, and **OpenCode offline** labels to the console sketch. The sketch compiled for the ESP32-S3.
 - Updated the USB demo for the current wiring and terminal-style display. The selected task now fills the whole row, and each redraw clears the full screen.

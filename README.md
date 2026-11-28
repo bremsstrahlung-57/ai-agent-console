@@ -49,6 +49,18 @@ The handheld can answer one short shell request at a time. Use the OpenCode term
 
 See the [OpenCode server setup](https://opencode.ai/docs/cli/web/#standalone) and [permissions reference](https://opencode.ai/docs/permissions/#approvals).
 
+## Idle screen
+
+After 15 seconds without an active task or control input, the handheld shows the next picture or video from `public/`. It cycles through videos first and then pictures, in filename order within each group. Videos loop silently at 10 frames per second. A knob turn, button press, new task, or changed host message brings back the console. Routine USB connection checks let the idle screen keep playing.
+
+To add or remove media, update the files in `public/` and run this from the repo root with FFmpeg on your PATH.
+
+```powershell
+python host/prepare_idle_media.py
+```
+
+The script rebuilds `idle_media.h`. Upload `sketch_serial.ino` again to use the new files. It accepts JPG, PNG, WebP, and BMP pictures, plus MP4, MOV, WebM, MKV, AVI, M4V, and GIF clips. If the files exceed the flash budget, shorten a clip or remove some media and run the script again.
+
 ## Arduino setup
 
 Select **ESP32S3 Dev Module**, **16 MB flash**, and **OPI PSRAM**. For the connector labeled **USB**, set **USB Mode → Hardware CDC and JTAG** and **USB CDC On Boot → Enabled**. If the host stays at **Waiting for the console to connect...**, check that these settings were used for the upload.
@@ -84,6 +96,7 @@ The TFT showed the commanded LED state changing on and off. The physical LED sta
 | --- | --- |
 | [Firmware](firmware/) | USB demo and OpenCode console, color and whole-console tests, and ASCII display animation |
 | [Host](host/) | Python host for the demo and OpenCode, with uv dependency files |
+| [Idle media](public/) | Source pictures and videos for the console's idle screen |
 | [Hardware](hardware/) | Current pin map and archived circuit source |
 | [Images](docs/images/) | Earlier circuit drawings |
 | [Wokwi prototype](firmware/wokwi/sketch/) | Earlier simulation with its original wiring |

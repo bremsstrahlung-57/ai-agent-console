@@ -1,4 +1,6 @@
 #include <TFT_eSPI.h>
+#include <miniz.h>
+#include "idle_media.h"
 
 constexpr uint8_t ENC_CLK = 4;
 constexpr uint8_t ENC_DT = 5;
@@ -11,6 +13,7 @@ constexpr uint32_t HELLO_MS = 1000;
 constexpr uint32_t HOST_TIMEOUT_MS = 3500;
 constexpr uint32_t ANSWER_TIMEOUT_MS = 2000;
 constexpr uint32_t LED_TOGGLE_MS = 500;
+constexpr uint32_t IDLE_AFTER_MS = 15000;
 
 constexpr int SCREEN_WIDTH = 320;
 constexpr int SCREEN_HEIGHT = 240;
@@ -91,6 +94,14 @@ bool sending = false;
 bool answerTimedOut = false;
 uint32_t answerSentAt = 0;
 bool dirty = true;
+bool idleVisible = false;
+uint32_t idleItem = idle_media::ITEM_COUNT - 1;
+uint32_t lastActivityAt = 0;
+uint32_t idleStartedAt = 0;
+uint32_t lastIdleFrame = 0;
+uint8_t idlePixels[idle_media::MAX_FRAME_PIXELS];
+// Keep the decoder's work buffer off the Arduino loop stack.
+tinfl_decompressor idleDecoder;
 
 char session[17] = "";
 bool online = false;
@@ -158,8 +169,16 @@ void clearChoice() {
   answerTimedOut = false;
 }
 
+void noteActivity(uint32_t now) {
+  lastActivityAt = now;
+  if (idleVisible) {
+    idleVisible = false;
+    dirty = true;
+  }
+}
+
 void handleLine(const char* line) {
-  char type[8];
+  char type[24];
   if (!readField(line, "t", type, sizeof type)) return;
 
   if (!strcmp(type, "demo")) {
@@ -194,7 +213,11 @@ void handleLine(const char* line) {
     return;
   }
 
-  if (strcmp(type, "task") || !online) return;
+  if (strcmp(type, "task")) {
+    noteActivity(millis());
+    return;
+  }
+  if (!online) return;
   Task incoming = {};
   char state[12];
   if (!readField(line, "id", incoming.id, sizeof incoming.id) || !isIdentifier(incoming.id)
@@ -256,6 +279,15 @@ bool demoComplete() {
     if (tasks[i].state == Running || tasks[i].state == Waiting) return false;
   }
   return true;
+}
+
+bool hasActiveTask() {
+  if (!online) return false;
+  if (hostMode == OpenCodeDesktop) return true;
+  for (int i = 0; i < taskCount; i++) {
+    if (tasks[i].state == Running || tasks[i].state == Waiting) return true;
+  }
+  return false;
 }
 
 void sendAnswer(uint32_t now) {
@@ -404,11 +436,45 @@ void draw() {
   if (screen == &frame) frame.pushSprite(0, 0);
 }
 
+void pushIdleFrame(const uint8_t* encoded, size_t size, int width, int height) {
+  const size_t expected = width * height;
+  size_t decoded = expected;
+  tinfl_init(&idleDecoder);
+  const auto result = tinfl_decompress(&idleDecoder, encoded, &size, idlePixels, idlePixels, &decoded,
+                                      TINFL_FLAG_PARSE_ZLIB_HEADER | TINFL_FLAG_USING_NON_WRAPPING_OUTPUT_BUF);
+  if (result != TINFL_STATUS_DONE || decoded != expected) return;
+  tft.pushImage((SCREEN_WIDTH - width) / 2, (SCREEN_HEIGHT - height) / 2,
+                width, height, idlePixels, true);
+}
+
+void updateIdleScreen(uint32_t now) {
+  if (!idleVisible) {
+    idleVisible = true;
+    idleItem = (idleItem + 1) % idle_media::ITEM_COUNT;
+    lastIdleFrame = UINT32_MAX;
+    tft.fillRect(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, TFT_BLACK);
+    now = idleStartedAt = millis();
+  }
+  const auto& media = idle_media::ITEMS[idleItem];
+  const uint32_t frameNumber = media.firstFrame
+                              + ((now - idleStartedAt) / idle_media::FRAME_MS) % media.frameCount;
+  if (frameNumber == lastIdleFrame) return;
+  const uint32_t start = idle_media::FRAME_OFFSETS[frameNumber];
+  const uint32_t end = idle_media::FRAME_OFFSETS[frameNumber + 1];
+  pushIdleFrame(idle_media::FRAMES + start, end - start, media.width, media.height);
+  lastIdleFrame = frameNumber;
+}
+
 void updateControls(uint32_t now) {
   const int steps = takeEncoderSteps();
   const bool backPressed = back.readPress(now);
   const bool actionPressed = action.readPress(now);
   const bool knobPressed = knob.readPress(now);
+  if (steps || back.pressed || action.pressed || knob.pressed) {
+    const bool wasIdle = idleVisible;
+    noteActivity(now);
+    if (wasIdle) return;
+  }
   if (!taskCount) return;
 
   if (details) {
@@ -472,6 +538,7 @@ void setup() {
   screen->setTextSize(2);
   Serial.println("{\"t\":\"hello\"}");
   lastHelloAt = millis();
+  lastActivityAt = lastHelloAt;
 }
 
 void loop() {
@@ -493,8 +560,12 @@ void loop() {
   }
   updateControls(now);
   updateLed(now);
+  // fixed: unchanged USB snapshots keep the host connected without waking the idle screen.
+  if (dirty || hasActiveTask()) noteActivity(now);
   if (dirty) {
     draw();
     dirty = false;
+  } else if (idleVisible || now - lastActivityAt >= IDLE_AFTER_MS) {
+    updateIdleScreen(now);
   }
 }

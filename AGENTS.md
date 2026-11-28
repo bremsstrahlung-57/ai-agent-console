@@ -32,12 +32,14 @@ The host sends one JSON object per line over USB serial at 115200 baud.
 - The host replies with a `demo` message carrying the session ID and one `task` message per task. It also sends updates when task states change.
 - The device sends `answer` with the session ID, task ID, and approval choice. The host accepts answers for waiting requests in the current session.
 - In OpenCode mode, `demo` also carries `mode: "opencode"` and the connection or review status. The host changes its USB session ID when it displays a new OpenCode request.
+- Changed snapshots and `wake` messages dismiss the idle screen. Repeated snapshots with the same data keep the connection active while the media plays.
 
 ## Status
 
 - The [USB demo](README.md#run-the-usb-demo) works over COM9. The terminal-style firmware redraws the full 320×240 frame and fills the selected row from edge to edge. The host's Python dependencies are managed with uv under `host/`.
 - A live shell permission request worked on the handheld over COM9 with OpenCode 2.2.0. Both decisions passed in a separate laptop test with simulated button presses. [OpenCode setup and test](README.md#review-live-opencode-requests)
 - The console can answer one short shell request at a time. Use the OpenCode terminal for other requests. The physical LED and the push buttons with the LED jumper disconnected still need checking. [Open wiring check](README.md#open-wiring-check)
+- After 15 seconds without a running task, pending request, or control input, the console shows the next picture or video from `public/`. The ESP32-S3 build and simulation passed. Playback on the physical display still needs checking. [Idle media setup](README.md#idle-screen)
 - Use the [color test](README.md#check-the-display) to isolate display problems and the [console test](README.md#check-the-whole-console) to check the encoder, buttons, and LED together.
 - The Wokwi sketch under `firmware/wokwi/sketch/` uses Adafruit GFX, Adafruit ILI9341, and its original wiring. Keep struct definitions before functions that use them to avoid Arduino auto-prototype errors.
 
