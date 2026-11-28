@@ -1,0 +1,24 @@
+---
+config:
+  theme: neutral
+  flowchart:
+    curve: linear
+    nodeSpacing: 24
+    rankSpacing: 38
+---
+flowchart LR
+    accTitle: Handheld Agent Console block diagram
+    accDescr: The laptop host exchanges task updates and approval decisions with the ESP32-S3 over USB serial. The console accepts physical inputs and drives the display and status LED circuit.
+
+    subgraph laptop["Laptop"]
+        demo["Scripted demo"] -->|Demo tasks| host["Python host"]
+        opencode["Local OpenCode server"] <-->|Permission requests<br/>and decisions| host
+    end
+
+    subgraph handheld["Handheld console"]
+        controls["Rotary encoder<br/>Action and Back buttons"] -->|GPIO inputs| esp["ESP32-S3<br/>Console firmware"]
+        esp -->|SPI| display["ILI9341 TFT display"]
+        esp -->|GPIO output| led["Status LED circuit<br/>Wiring check pending"]
+    end
+
+    host <-->|USB serial at 115,200 baud<br/>Task updates and approval decisions| esp
