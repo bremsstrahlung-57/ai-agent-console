@@ -13,6 +13,7 @@ from uuid import uuid4
 from opencode_permissions import OpenCodeError, OpenCodePermissions, console_command
 
 BAUD_RATE = 115200
+MAX_CONSOLE_TASKS = 3
 SCRIPTS = (
     ("auth", "Auth cleanup", "Checking the sample project.", 3,
      "Remove 3 unused files from the demo project?", "File removal simulated."),
@@ -160,11 +161,45 @@ def run_demo(connection=None):
             print("Press Ctrl+C to close the demo.", flush=True)
 
 
-def run_opencode(connection, opencode):
+def poll_opencode(projects):
+    active = {}
+    errors = {}
+    review_on_laptop = False
+    for index, project in enumerate(projects):
+        try:
+            requests = project.pending()
+        except OpenCodeError as error:
+            errors[project.directory] = str(error)
+            continue
+        if not requests:
+            continue
+        command = console_command(requests)
+        if not command or len(active) >= MAX_CONSOLE_TASKS:
+            review_on_laptop = True
+            continue
+        task_id = f"opencode-{index}"
+        title = "Shell command"
+        if len(projects) > 1:
+            folder = os.path.basename(project.directory) or project.directory
+            # The screen reads plain ASCII labels and accepts up to 24 characters.
+            title = folder.encode("ascii", "replace").decode("ascii")[:24]
+        task = {"t": "task", "id": task_id, "title": title, "s": "waiting", "text": "", "q": command}
+        active[task_id] = (project, requests[0], task)
+
+    status = "ready"
+    if len(errors) == len(projects):
+        status = "offline"
+    elif review_on_laptop:
+        status = "desktop"
+    return active, status, errors
+
+
+def run_opencode(connection, projects):
     session = uuid4().hex[:16]
-    active = None
+    active = {}
+    tasks = {}
+    errors = {}
     status = None
-    task = None
     next_check = 0
     connected = False
     print("Waiting for the console to connect...", flush=True)
@@ -177,71 +212,74 @@ def run_opencode(connection, opencode):
             connected = True
             print("Console connected.", flush=True)
 
-        previous = (session, status, task)
+        previous = (session, status, tasks)
         now = time.monotonic()
         if now >= next_check:
-            try:
-                requests = opencode.pending()
-            except OpenCodeError as error:
-                if status != "offline":
-                    print(error, flush=True)
-                requests = []
-                current_status = "offline"
-            else:
-                current_status = "ready"
-                if status in (None, "offline"):
-                    print("OpenCode connected. Watching for permission requests.", flush=True)
-            command = console_command(requests)
-            current = requests[0] if command else None
-            if requests and not command:
-                current_status = "desktop"
-            if current != active or current_status != status:
-                if current_status == "desktop":
-                    print("Review the pending requests in the OpenCode terminal.", flush=True)
-                # fixed: a decision for an old request cannot apply to the next one.
+            current, current_status, current_errors = poll_opencode(projects)
+            for directory, error in current_errors.items():
+                if errors.get(directory) != error:
+                    print(f"{directory}: {error}", flush=True)
+            if status in (None, "offline") and current_status != "offline":
+                print("OpenCode connected. Watching for permission requests.", flush=True)
+            if current_status == "desktop" and status != "desktop":
+                print("Review the remaining requests in the OpenCode terminal.", flush=True)
+            # fixed: replaced or removed rows need a new USB session to clear the screen and reject old answers.
+            if any(task_id not in current or current[task_id] != active.get(task_id) for task_id in tasks):
                 session = uuid4().hex[:16]
-                active, status = current, current_status
-                task = ({"t": "task", "id": "opencode", "title": "Shell command", "s": "waiting",
-                         "text": "", "q": command} if command else None)
+            active, status, errors = current, current_status, current_errors
+            tasks = {task_id: task for task_id, (_, _, task) in active.items()}
             next_check = time.monotonic() + 0.5
 
-        if (active is not None and event is not None and event.get("t") == "answer"
-                and event.get("session") == session and event.get("id") == "opencode"
+        task_id = event.get("id") if event is not None else None
+        if (isinstance(task_id, str) and task_id in active and event.get("t") == "answer"
+                and event.get("session") == session
                 and type(event.get("approve")) is bool):
             approve = event["approve"]
+            project, permission, task = active.pop(task_id)
+            tasks = tasks.copy()
             try:
-                accepted = opencode.reply(active, approve)
+                accepted = project.reply(permission, approve)
             except OpenCodeError as error:
-                print(error, flush=True)
+                print(f"{project.directory}: {error}", flush=True)
                 accepted = False
-                status = "offline"
+                if len(projects) == 1:
+                    status = "offline"
             if accepted:
                 result = "approved" if approve else "denied"
-                task = {**task, "s": result, "text": task["q"], "q": ""}
+                tasks[task_id] = {**task, "s": result, "text": task["q"], "q": ""}
             else:
                 session = uuid4().hex[:16]
-                task = None
-            active = None
+                del tasks[task_id]
             next_check = 0
 
-        if hello or previous != (session, status, task):
-            send_snapshot(connection, session, [task] if task else [], opencode_status=status)
+        if hello or previous != (session, status, tasks):
+            send_snapshot(connection, session, tasks.values(), opencode_status=status)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("port", nargs="?", default="none", help="serial port or 'none' for the terminal demo")
     parser.add_argument("--opencode", action="store_true", help="show live requests from the local OpenCode 2 server")
+    parser.add_argument("--directory", action="append", metavar="PATH",
+                        help="OpenCode project to watch. Repeat for each project. Defaults to the current folder.")
     args = parser.parse_args()
     port = args.port
-    opencode = None
+    projects = []
+    if args.directory and not args.opencode:
+        parser.error("--directory requires --opencode")
     if args.opencode:
         if port == "none":
             parser.error("--opencode requires a serial port, such as COM9")
         password = os.environ.get("OPENCODE_PASSWORD")
         if not password:
             parser.error("Set OPENCODE_PASSWORD to the local OpenCode server password.")
-        opencode = OpenCodePermissions(password, os.getcwd())
+        directories = {}
+        for path in args.directory or [os.getcwd()]:
+            directory = os.path.abspath(path)
+            if not os.path.isdir(directory):
+                parser.error(f"OpenCode project folder does not exist: {directory}")
+            directories.setdefault(os.path.normcase(directory), directory)
+        projects = [OpenCodePermissions(password, directory) for directory in directories.values()]
     if port == "none":
         run_demo()
         return
@@ -253,8 +291,8 @@ def main():
         sys.exit(f"Run from the repo root: uv run --project host host/host_serial.py {port}{mode}")
     try:
         with serial.Serial(port, BAUD_RATE, timeout=0.1, write_timeout=1) as connection:
-            if opencode is not None:
-                run_opencode(connection, opencode)
+            if projects:
+                run_opencode(connection, projects)
             else:
                 run_demo(connection)
     except serial.SerialException as error:

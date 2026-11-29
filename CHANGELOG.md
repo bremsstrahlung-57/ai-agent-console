@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### 2026-11-29
+
+- Added a PowerShell launcher for opening an OpenCode session or starting the handheld host. Both connect to the same local server. [Setup](README.md#review-live-opencode-requests)
+- Added multi-project monitoring over one USB connection. The handheld can show up to three short shell requests, one per folder. A simulated test confirmed that two identical commands receive separate decisions. [Multi-project setup](README.md#watch-multiple-projects)
+
 ### 2026-11-28
 
 - Added a 15-second idle screen that cycles through pictures and videos from `public/`. New tasks, control input, and changed host messages bring back the console. [Idle media setup](README.md#idle-screen)

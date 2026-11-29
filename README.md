@@ -1,12 +1,12 @@
 # Handheld Agent Console
 
-An ESP32-S3 handheld with a terminal-style task list and physical controls for reviewing requests. The Python host runs three scripted demo tasks or connects to a local OpenCode session over USB.
+An ESP32-S3 handheld with a terminal-style task list and physical controls for reviewing requests. The Python host runs three scripted demo tasks or shows permission requests from local OpenCode projects over USB.
 
 **Current status** — A live OpenCode 2.2.0 shell permission request worked on the handheld over native USB on COM9. The scripted demo is still available. The physical LED and the push buttons with the LED jumper disconnected remain an [open wiring check](#open-wiring-check).
 
 ## Run the USB demo
 
-1. Follow the [pin map](hardware/pin_map.md) and [Arduino setup](#arduino-setup). Upload [sketch_serial.ino](firmware/sketch_serial/sketch_serial.ino) through the connector labeled **USB**. The screen should show **Waiting for host**.
+1. Follow the [pin map](hardware/PIN_MAP.md) and [Arduino setup](#arduino-setup). Upload [sketch_serial.ino](firmware/sketch_serial/sketch_serial.ino) through the connector labeled **USB**. The screen should show **Waiting for host**.
 2. Close Arduino's Serial Monitor. With uv installed, run this from the repo root. Replace `COM9` if Arduino lists a different port.
 
    ```powershell
@@ -20,7 +20,7 @@ For a terminal-only run, use `uv run --project host host/host_serial.py none`. E
 
 ## Review live OpenCode requests
 
-Use OpenCode 2.2 and a model that can call tools. The project includes a rule that asks for permission before `git status --short`. [OpenCode configuration](opencode.jsonc)
+Use OpenCode 2.2, uv, and a model that can call tools. The launcher was tested in PowerShell 7. The project includes a rule that asks for permission before `git status --short`. [OpenCode configuration](opencode.jsonc)
 
 1. Plug the ESP32 into its native USB port and close Arduino's Serial Monitor. The demo firmware can handle live requests and calls the approval button **Approve**. The updated sketch labels the screen **OpenCode** and calls the button **Allow once**.
 2. From the repo root, start the local OpenCode server. Keep this window open and use the password it prints in the next two steps.
@@ -29,23 +29,39 @@ Use OpenCode 2.2 and a model that can call tools. The project includes a rule th
    opencode serve --hostname 127.0.0.1 --port 4096
    ```
 
-3. In a second PowerShell window in the repo root, open the OpenCode terminal. If needed, use `/connect` and `/models` to select a model. [Provider setup](https://opencode.ai/docs/providers/#setup)
+3. In a second PowerShell window in the repo root, open the OpenCode terminal with the [launcher](host/start-opencode.ps1). Enter the server password when prompted. If needed, use `/connect` and `/models` to select a model. [Provider setup](https://opencode.ai/docs/providers/#setup)
 
    ```powershell
-   $env:OPENCODE_PASSWORD = Read-Host 'OpenCode server password' -MaskInput
-   opencode --server http://127.0.0.1:4096
+   .\host\start-opencode.ps1
    ```
 
-4. In a third PowerShell window in the repo root, start the Python host. Replace `COM9` if Arduino shows a different port. Wait for `Console connected.` and `OpenCode connected.`
+4. In a third PowerShell window in the repo root, start the Python host. If Arduino shows a port other than `COM9`, pass it with `-Port`. Wait for `Console connected.` and `OpenCode connected.`
 
    ```powershell
-   $env:OPENCODE_PASSWORD = Read-Host 'OpenCode server password' -MaskInput
-   uv run --project host host/host_serial.py COM9 --opencode
+   .\host\start-opencode.ps1 -Handheld
    ```
 
 5. Ask OpenCode to run exactly `git status --short` using its shell tool. Open the request on the handheld, turn the knob to **Deny**, and press **Action**. OpenCode should report that permission was denied. Repeat the prompt and choose **Approve** or **Allow once**. The command should run.
 
-The handheld can answer one short shell request at a time. Use the OpenCode terminal for requests with longer or multiple commands, file edits, or simultaneous requests. A decision in the terminal clears the matching handheld request. If USB disconnects, you can still answer in OpenCode.
+### Watch multiple projects
+
+Keep the same OpenCode server running and set the permission rule in each project's `opencode.jsonc`. Use a separate PowerShell window for each OpenCode session. From the console repo, open the other project with `-Directory`.
+
+```powershell
+.\host\start-opencode.ps1 -Directory 'D:\Projects\ai-cards'
+```
+
+Stop the Python host with Ctrl+C, then restart it with a comma-separated list of all project folders. Keep one host running for the handheld.
+
+```powershell
+.\host\start-opencode.ps1 -Handheld -Directory 'D:\Projects\iiot_project','D:\Projects\ai-cards'
+```
+
+The launcher defaults to the current folder. Both modes accept `-Password $serverPassword` if you already have the password in a PowerShell variable, or use `$env:OPENCODE_PASSWORD` if it is set. Otherwise the launcher prompts for the password and hides what you type.
+
+The screen shows up to three requests, one short shell request per project, with the folder name on each row. Use the OpenCode terminal for file edits, longer or multiple commands, several pending requests in the same project, or when all three rows are in use. A decision in the terminal clears the matching handheld request. If USB disconnects, you can still answer in OpenCode.
+
+To check request handling without the handheld, run `python -m unittest discover -s host` from the repo root.
 
 See the [OpenCode server setup](https://opencode.ai/docs/cli/web/#standalone) and [permissions reference](https://opencode.ai/docs/permissions/#approvals).
 
@@ -82,7 +98,7 @@ Unplug USB before touching the wiring. Check for a secure connection from **TFT 
 
 ## Check the whole console
 
-1. Wire the [console controls](hardware/pin_map.md#console-controls) and upload the [console test](firmware/console_test/console_test.ino).
+1. Wire the [console controls](hardware/PIN_MAP.md#console-controls) and upload the [console test](firmware/console_test/console_test.ino).
 2. Check the four color strips. Turn the encoder both ways and confirm the count increases and decreases. Press and release the knob, **Action**, and **Back** one at a time and check that each matching row changes.
 3. Check that the physical LED turns on and off with the **Status LED** row every half second.
 
@@ -95,11 +111,11 @@ The TFT showed the commanded LED state changing on and off. The physical LED sta
 | Location | Contents |
 | --- | --- |
 | [Firmware](firmware/) | USB demo and OpenCode console, color and whole-console tests, and ASCII display animation |
-| [Host](host/) | Python host for the demo and OpenCode, with uv dependency files |
+| [Host](host/) | Python host, PowerShell launcher, OpenCode tests, and uv dependency files |
 | [Idle media](public/) | Source pictures and videos for the console's idle screen |
 | [Hardware](hardware/) | Current pin map and archived circuit source |
 | [Images](docs/images/) | Earlier circuit drawings |
 | [Wokwi prototype](firmware/wokwi/sketch/) | Earlier simulation with its original wiring |
-| [Project report](docs/report_file.docx) | College project report |
+| [Project report](docs/Handheld%20Agent%20Console%20-%20Mini%20Project%20Report.docx) | College project report |
 | [Changelog](CHANGELOG.md) | Project changes by date |
 | [Project notes](AGENTS.md) | Build decisions, board settings, and verification status |

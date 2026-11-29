@@ -15,6 +15,7 @@ class OpenCodePermissions:
     def __init__(self, password, directory, port=4096):
         credentials = base64.b64encode(f"opencode:{password}".encode()).decode("ascii")
         self.headers = {"Authorization": f"Basic {credentials}"}
+        self.directory = directory
         self.location = urlencode({"location[directory]": directory})
         self.port = port
 
